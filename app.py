@@ -130,7 +130,7 @@ with products:
     st.caption("Edit the yellow-style inputs below. All financial outputs recalculate automatically.")
 
     line_names = ["All product lines"] + [line["name"] for line in st.session_state.lines]
-    selected_line = st.selectbox("Choose product line", line_names, key="product_line_selector")
+    selected_line = st.selectbox("Choose product line", line_names, key="planning_product_line_selector")
     visible_lines = st.session_state.lines if selected_line == "All product lines" else [
         line for line in st.session_state.lines if line["name"] == selected_line
     ]
