@@ -43,12 +43,13 @@ def still_on_hand_after_days(trucks: int, cost_per_truck: float,
     monthly_sales = annual_rate / 12.0
     waiting = waiting_time_months(on_hand, annual_rate, monthly_sales, floor_days)
     selling = spend / monthly_sales
+    horizon_months = write_off_months(write_off_days)
     if item_level_picking and trucks <= item_level_zero_truck_limit:
         return 0.0
-    if waiting >= write_off_days / 30.0:
+    if waiting >= horizon_months:
         return spend
-    if waiting + selling > write_off_days / 30.0:
-        return spend * (1.0 - (write_off_days / 30.0 - waiting) / selling)
+    if waiting + selling > horizon_months:
+        return spend * (1.0 - (horizon_months - waiting) / selling)
     return 0.0
 
 
@@ -67,7 +68,7 @@ def doh(on_hand: float, annual_rate: float) -> Optional[float]:
 
 
 def calculate_line(line: dict, trucks: int, settings: dict) -> dict:
-    annual_rate = line["annual_120"]
+    annual_rate = decision_annual_rate(line, settings)
     monthly_sales = annual_rate / 12.0
     spend = trucks * line["cost_per_truck"]
     carrying = carrying_cost(
@@ -110,7 +111,7 @@ def calculate_option(lines: list, trucks_by_line: dict, settings: dict) -> dict:
 
 
 def line_detail(line: dict, recommended_trucks: int, settings: dict) -> dict:
-    annual = line["annual_120"]
+    annual = decision_annual_rate(line, settings)
     monthly = annual / 12.0 if annual > 0 else 0.0
     waiting = waiting_time_months(line["on_hand"], annual, monthly, settings["floor_days"])
     spend = recommended_trucks * line["cost_per_truck"]
@@ -139,3 +140,16 @@ def line_detail(line: dict, recommended_trucks: int, settings: dict) -> dict:
     before = {name: doh(line["on_hand"], rate) for name, rate in bases.items()}
     after = {name: doh(line["on_hand"] + spend, rate) for name, rate in bases.items()}
     return {"before": before, "after": after, "months": months}
+
+
+def decision_annual_rate(line: dict, settings: dict) -> float:
+    basis = settings.get("preferred_basis", "Last 120 days")
+    if basis == "Trailing 12 months":
+        return float(line.get("ttm", 0))
+    if basis == "Next 12-month forecast":
+        return float(line.get("f12m", 0))
+    return float(line.get("annual_120", 0))
+
+
+def write_off_months(write_off_days: float) -> float:
+    return write_off_days / 365.0 * 12.0

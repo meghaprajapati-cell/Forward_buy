@@ -61,7 +61,7 @@ def calculate_results(selected_lines: list = None):
 results = calculate_results()
 recommended = results["Recommended"]
 
-overview, products, doh_tab, settings_tab = st.tabs(["Overview", "Product lines", "Days of stock", "Settings"])
+overview, products, doh_tab, settings_tab = st.tabs(["Overview", "Product lines and options", "Line detail", "Settings"])
 
 with overview:
     line_names = ["All product lines"] + [line["name"] for line in st.session_state.lines]
@@ -229,14 +229,15 @@ with products:
 with doh_tab:
     st.markdown('<div class="section-title">Days of stock by product line</div>', unsafe_allow_html=True)
 
-    line_names = ["All product lines"] + [line["name"] for line in st.session_state.lines]
-    selected_doh_line = st.selectbox("Choose product line", line_names, key="doh_product_line_selector")
-    visible_doh_lines = st.session_state.lines if selected_doh_line == "All product lines" else [
-        line for line in st.session_state.lines if line["name"] == selected_doh_line
-    ]
+    # line_names = ["All product lines"] + [line["name"] for line in st.session_state.lines]
+    # selected_doh_line = st.selectbox("Choose product line", line_names, key="doh_product_line_selector")
+    # visible_doh_lines = st.session_state.lines if selected_doh_line == "All product lines" else [
+    #     line for line in st.session_state.lines if line["name"] == selected_doh_line
+    # ]
 
     doh_rows = []
-    for line in visible_doh_lines:
+    for line in st.session_state.lines:
+    # for line in visible_doh_lines:
         recommended_trucks = int(line["options"].get("Recommended", 0))
         detail = line_detail(line, recommended_trucks, st.session_state.settings)
 
@@ -264,7 +265,7 @@ with settings_tab:
     st.markdown('<div class="section-title">Model settings</div>', unsafe_allow_html=True)
 
     s = st.session_state.settings
-    st.markdown('<div class="card"><div class="section-title" style="margin-top:0">Model assumptions</div>', unsafe_allow_html=True)
+    # st.markdown('<div class="card"><div class="section-title" style="margin-top:0">Model assumptions</div>', unsafe_allow_html=True)
 
     c1, c2, c3 = st.columns(3)
     with c1:
@@ -297,11 +298,37 @@ with settings_tab:
         key="setting_preferred_basis",
     )
 
-    if st.button("Restore example settings", key="restore_example_settings"):
-        st.session_state.settings = copy.deepcopy(SETTINGS)
-        st.session_state.settings["preferred_basis"] = "Last 120 days"
-        st.success("Example settings restored.")
-        st.rerun()
+    # if st.button("Restore default settings", key="restore_default_settings"):
+    #     st.session_state.settings = copy.deepcopy(SETTINGS)
+    #     st.session_state.settings["preferred_basis"] = "Last 120 days"
+    #     st.success("Default settings restored.")
+    #     st.rerun()
+
+    def restore_default_settings():
+        defaults = copy.deepcopy(SETTINGS)
+        defaults["preferred_basis"] = "Last 120 days"
+        st.session_state.settings = defaults
+
+        # Match actual widget keys and display units
+        if "cost_of_capital" in defaults:
+            st.session_state["setting_cost_capital"] = float(defaults["cost_of_capital"]) * 100
+        if "savings_rate" in defaults:
+            st.session_state["setting_savings_rate"] = float(defaults["savings_rate"]) * 100
+        if "floor_days" in defaults:
+            st.session_state["setting_floor_days"] = float(defaults["floor_days"])
+        if "preferred_basis" in defaults:
+            st.session_state["setting_preferred_basis"] = defaults["preferred_basis"]
+
+        st.session_state.settings_restored = True
+
+    st.button(
+        "Restore default settings",
+        key="restore_default_settings",
+        on_click=restore_default_settings,
+    )
+
+    if st.session_state.pop("settings_restored", False):
+        st.success("Default settings restored.")
 
     st.markdown('</div>', unsafe_allow_html=True)
 
