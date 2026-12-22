@@ -127,49 +127,64 @@ with overview:
 
 with products:
     st.markdown('<div class="section-title">Product line planning</div>', unsafe_allow_html=True)
-    st.caption("Edit the yellow-style inputs below. All financial outputs recalculate automatically.")
+    st.caption("Select a line to inspect its recommended-option inventory coverage. Truck allocations and unit costs require the source workbook to reproduce exact financial calculations.")
 
-    line_names = ["All product lines"] + [line["name"] for line in st.session_state.lines]
-    selected_line = st.selectbox("Choose product line", line_names, key="planning_product_line_selector")
-    visible_lines = st.session_state.lines if selected_line == "All product lines" else [
-        line for line in st.session_state.lines if line["name"] == selected_line
-    ]
-
-    product_rows = []
-    for line in visible_lines:
-        row = {
-            "Line": line["name"],
-            "Cost / truck": line["cost_per_truck"],
-            "On hand": line["on_hand"],
-            "TTM annual": line["ttm"],
-            "120-day annual": line["annual_120"],
-            "F12M annual": line["f12m"],
-        }
-        for option in st.session_state.option_names:
-            row[option] = int(line["options"].get(option, 0))
-        product_rows.append(row)
-
-    editable = st.data_editor(
-        pd.DataFrame(product_rows),
-        use_container_width=True,
-        hide_index=True,
-        column_config={
-            "Line": st.column_config.TextColumn(disabled=True),
-            **{name: st.column_config.NumberColumn(format="$%,d") for name in ["Cost / truck", "On hand", "TTM annual", "120-day annual", "F12M annual"]},
-            **{name: st.column_config.NumberColumn(min_value=0, max_value=1000, step=1) for name in st.session_state.option_names},
-        },
-        key="product_editor",
+    selected_line = st.selectbox(
+        "Product line",
+        [line["name"] for line in st.session_state.lines],
+        key="planning_product_line_selector",
     )
+    line = next(item for item in st.session_state.lines if item["name"] == selected_line)
+    recommended_trucks = int(line["options"].get("Recommended", 0))
+    detail = line_detail(line, recommended_trucks, st.session_state.settings)
 
-    for row in editable.to_dict("records"):
-        line = next(item for item in st.session_state.lines if item["name"] == row["Line"])
-        line["cost_per_truck"] = int(row["Cost / truck"])
-        line["on_hand"] = int(row["On hand"])
-        line["ttm"] = int(row["TTM annual"])
-        line["annual_120"] = int(row["120-day annual"])
-        line["f12m"] = int(row["F12M annual"])
+    basis_names = {
+        "ttm": "TTM",
+        "120": "120-day",
+        "f12m": "F12M",
+    }
+
+    def doh_display(value):
+        return "n/a" if value is None else f"{value:.0f}"
+
+    preferred = st.session_state.settings.setdefault("preferred_basis", "Last 120 days")
+    if preferred == "Trailing 12 months":
+        preferred_key = "ttm"
+    elif preferred == "Next 12-month forecast":
+        preferred_key = "f12m"
+    else:
+        preferred_key = "120"
+
+    current_doh = detail["before"][preferred_key]
+    after_doh = detail["after"][preferred_key]
+    months = detail["months"]
+
+    k1, k2, k3 = st.columns(3)
+    k1.metric(f"Current DOH • {basis_names[preferred_key]}", doh_display(current_doh))
+    k2.metric(f"After purchase • {basis_names[preferred_key]}", doh_display(after_doh))
+    k3.metric("Months to sell", months if isinstance(months, str) else f"{months:.1f}")
+
+    st.markdown('<div class="card" style="margin-top:1rem;"><div class="section-title" style="margin-top:0">Line-level comparison</div>', unsafe_allow_html=True)
+    basis_rows = pd.DataFrame([
+        {"Sales basis": "TTM", "Today DOH": doh_display(detail["before"]["ttm"]), "After DOH": doh_display(detail["after"]["ttm"])},
+        {"Sales basis": "120 days", "Today DOH": doh_display(detail["before"]["120"]), "After DOH": doh_display(detail["after"]["120"])},
+        {"Sales basis": "F12M", "Today DOH": doh_display(detail["before"]["f12m"]), "After DOH": doh_display(detail["after"]["f12m"])},
+    ])
+    st.dataframe(basis_rows, use_container_width=True, hide_index=True)
+    st.markdown('</div>', unsafe_allow_html=True)
+
+    with st.expander("Edit line inputs"):
+        line["cost_per_truck"] = st.number_input("Cost per truck", 0, None, int(line["cost_per_truck"]), 1000, key="line_cost")
+        line["on_hand"] = st.number_input("Stock on hand", 0, None, int(line["on_hand"]), 1000, key="line_on_hand")
+        line["ttm"] = st.number_input("TTM annual sales", 0, None, int(line["ttm"]), 1000, key="line_ttm")
+        line["annual_120"] = st.number_input("120-day annual sales", 0, None, int(line["annual_120"]), 1000, key="line_120")
+        line["f12m"] = st.number_input("F12M annual sales", 0, None, int(line["f12m"]), 1000, key="line_f12m")
         for option in st.session_state.option_names:
-            line["options"][option] = int(row[option])
+            line["options"][option] = st.number_input(
+                f"{option} trucks", 0, 1000,
+                int(line["options"].get(option, 0)), 1,
+                key=f"line_trucks_{option}",
+            )
 
     results = calculate_results()
     detail_rows = []
@@ -232,20 +247,64 @@ with doh_tab:
 
 with settings_tab:
     st.markdown('<div class="section-title">Model settings</div>', unsafe_allow_html=True)
-    s = st.session_state.settings
-    c1, c2 = st.columns(2)
-    with c1:
-        s["cost_of_capital"] = st.number_input("Cost of capital", 0.0, 1.0, float(s["cost_of_capital"]), 0.001, format="%.3f")
-        s["savings_rate"] = st.number_input("Savings rate", 0.0, 1.0, float(s["savings_rate"]), 0.001, format="%.3f")
-        s["floor_days"] = st.number_input("Floor stock kept (days)", 0.0, 3650.0, float(s["floor_days"]), 1.0)
-        s["write_off_days"] = st.number_input("Write-off line (days)", 1.0, 3650.0, float(s["write_off_days"]), 1.0)
-    with c2:
-        s["vp_limit"] = st.number_input("CSCO / CPO minimum spend", 0.0, None, float(s["vp_limit"]), 10000.0)
-        s["coo_limit"] = st.number_input("COO minimum spend", 0.0, None, float(s["coo_limit"]), 10000.0)
-        s["item_level_zero_truck_limit"] = st.number_input("Item-level picking: zero write-off at this many trucks or fewer", 0, 100, int(s["item_level_zero_truck_limit"]), 1)
 
-    st.markdown('<div class="section-title">Approval tiers</div>', unsafe_allow_html=True)
-    st.markdown("""
+    s = st.session_state.settings
+    st.markdown('<div class="card"><div class="section-title" style="margin-top:0">Model assumptions</div>', unsafe_allow_html=True)
+
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        s["cost_of_capital"] = st.number_input(
+            "Annual cost of capital (%)", 0.0, 100.0,
+            float(s["cost_of_capital"] * 100), 0.1,
+            format="%.1f",
+            key="setting_cost_capital",
+        ) / 100.0
+    with c2:
+        s["savings_rate"] = st.number_input(
+            "Deal savings rate (%)", 0.0, 100.0,
+            float(s["savings_rate"] * 100), 0.1,
+            format="%.1f",
+            key="setting_savings_rate",
+        ) / 100.0
+    with c3:
+        s["floor_days"] = st.number_input(
+            "Minimum stock floor (days)", 0.0, 3650.0,
+            float(s["floor_days"]), 1.0,
+            key="setting_floor_days",
+        )
+
+    s["preferred_basis"] = st.selectbox(
+        "Preferred sales basis",
+        ["Last 120 days", "Trailing 12 months", "Next 12-month forecast"],
+        index=["Last 120 days", "Trailing 12 months", "Next 12-month forecast"].index(
+            s.get("preferred_basis", "Last 120 days")
+        ),
+        key="setting_preferred_basis",
+    )
+
+    if st.button("Restore example settings", key="restore_example_settings"):
+        st.session_state.settings = copy.deepcopy(SETTINGS)
+        st.session_state.settings["preferred_basis"] = "Last 120 days"
+        st.success("Example settings restored.")
+        st.rerun()
+
+    st.markdown('</div>', unsafe_allow_html=True)
+
+    with st.expander("Advanced approval and model settings"):
+        ac1, ac2, ac3 = st.columns(3)
+        with ac1:
+            s["write_off_days"] = st.number_input("Write-off line (days)", 1.0, 3650.0, float(s["write_off_days"]), 1.0)
+        with ac2:
+            s["vp_limit"] = st.number_input("CSCO / CPO minimum spend", 0.0, None, float(s["vp_limit"]), 10000.0)
+        with ac3:
+            s["coo_limit"] = st.number_input("COO minimum spend", 0.0, None, float(s["coo_limit"]), 10000.0)
+
+        s["item_level_zero_truck_limit"] = st.number_input(
+            "Item-level picking: zero write-off at this many trucks or fewer",
+            0, 100, int(s["item_level_zero_truck_limit"]), 1,
+        )
+
+        st.markdown("""
 | Spend threshold | Approver |
 |---|---|
 | Below CSCO / CPO minimum | VP |
@@ -253,7 +312,7 @@ with settings_tab:
 | Above COO minimum | COO |
 """)
 
-    st.markdown('<div class="section-title">Export business case</div>', unsafe_allow_html=True)
-    summary = comparison.copy()
-    st.download_button("Download comparison CSV", summary.to_csv(index=False).encode("utf-8"),
-                       file_name="forward_buy_comparison.csv", mime="text/csv")
+    if "comparison" in locals():
+        st.markdown('<div class="section-title">Export business case</div>', unsafe_allow_html=True)
+        st.download_button("Download comparison CSV", comparison.to_csv(index=False).encode("utf-8"),
+                           file_name="forward_buy_comparison.csv", mime="text/csv")
