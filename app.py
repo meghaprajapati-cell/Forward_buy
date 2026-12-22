@@ -65,26 +65,32 @@ overview, products, doh_tab, settings_tab = st.tabs(["Overview", "Product lines"
 
 with overview:
     line_names = ["All product lines"] + [line["name"] for line in st.session_state.lines]
-    selected_line = st.selectbox("Product line", line_names, key="product_line_selector")
+    dropdowns = st.columns(2)
+    with dropdowns[0]:
+        selected_line = st.selectbox("Product line", line_names, key="overview_product_line_selector")
+    with dropdowns[1]:
+        selected_option = st.selectbox("Purchase option", st.session_state.option_names, index=2 if "Recommended" in st.session_state.option_names else 0, key="overview_purchase_option_selector")
+
     selected_lines = st.session_state.lines if selected_line == "All product lines" else [
         line for line in st.session_state.lines if line["name"] == selected_line
     ]
     results = calculate_results(selected_lines)
+    selected = results[selected_option]
     recommended = results["Recommended"]
 
     c1, c2, c3 = st.columns(3)
     with c1:
-        st.markdown('<div class="card"><div class="metric-label">Recommended spend</div>'
-                    f'<div class="metric-value">{money(recommended["spend"])}</div>'
-                    f'<div class="metric-sub">{trucks_total("Recommended", selected_lines)} trucks</div></div>', unsafe_allow_html=True)
+        st.markdown('<div class="card"><div class="metric-label">Selected spend</div>'
+                    f'<div class="metric-value">{money(selected["spend"])}</div>'
+                    f'<div class="metric-sub">{trucks_total(selected_option, selected_lines)} trucks • {selected_option}</div></div>', unsafe_allow_html=True)
     with c2:
         st.markdown('<div class="card"><div class="metric-label">Net benefit</div>'
-                    f'<div class="metric-value green">+{money(recommended["net_benefit"])}</div>'
+                    f'<div class="metric-value green">+{money(selected["net_benefit"])}</div>'
                     '<div class="metric-sub">Savings less carrying cost</div></div>', unsafe_allow_html=True)
     with c3:
         st.markdown('<div class="card"><div class="metric-label">Required approval</div>'
-                    f'<div class="metric-value">{recommended["approver"]}</div>'
-                    '<div class="metric-sub">Recommended option</div></div>', unsafe_allow_html=True)
+                    f'<div class="metric-value">{selected["approver"]}</div>'
+                    f'<div class="metric-sub">{selected_option} option</div></div>', unsafe_allow_html=True)
 
     st.markdown('<div class="section-title">Purchase option comparison</div>', unsafe_allow_html=True)
     rows = []
@@ -117,13 +123,17 @@ with overview:
     st.markdown('<div class="card">' + "".join(chart_rows) + '</div>', unsafe_allow_html=True)
 
     full = results["Full request"]
-    benefit_gap = full["net_benefit"] - recommended["net_benefit"]
-    spend_gap = full["spend"] - recommended["spend"]
-    exposure = recommended["still_on_hand"]
+    benefit_gap = abs(full["net_benefit"] - selected["net_benefit"])
+    spend_gap = abs(full["spend"] - selected["spend"])
+    exposure = selected["still_on_hand"]
     exposure_text = "No year-end exposure" if exposure == 0 else f"{money(exposure)} of year-end exposure"
     st.markdown('<div class="section-title">Planning insight</div>', unsafe_allow_html=True)
-    st.markdown(f'<div class="insight"><strong>Full request delivers {money(benefit_gap)} more net benefit</strong>, but requires {money(spend_gap)} more spend and leaves {money(full["still_on_hand"])} of new stock on hand after one year.<br><br>'
-                f'<span style="display:inline-block;background:#e4f3e8;color:#176b38;padding:.45rem .7rem;border-radius:8px;font-weight:750;">Recommended: {exposure_text}</span></div>', unsafe_allow_html=True)
+    if selected["net_benefit"] >= full["net_benefit"]:
+        comparison_text = f"{selected_option} delivers {money(benefit_gap)} more net benefit than the Full request"
+    else:
+        comparison_text = f"Full request delivers {money(benefit_gap)} more net benefit than {selected_option}"
+    st.markdown(f'<div class="insight"><strong>{comparison_text}</strong>, with {money(spend_gap)} of spend difference and {exposure_text}.<br><br>'
+                f'<span style="display:inline-block;background:#e4f3e8;color:#176b38;padding:.45rem .7rem;border-radius:8px;font-weight:750;">Selected: {selected_option}</span></div>', unsafe_allow_html=True)
 
 with products:
     st.markdown('<div class="section-title">Product line planning</div>', unsafe_allow_html=True)
