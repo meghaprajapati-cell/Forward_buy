@@ -45,15 +45,16 @@ def money(value: float) -> str:
     return f"${value:,.0f}"
 
 
-def trucks_total(option: str) -> int:
-    return sum(int(line["options"].get(option, 0)) for line in st.session_state.lines)
+def trucks_total(option: str, selected_lines: list) -> int:
+    return sum(int(line["options"].get(option, 0)) for line in selected_lines)
 
 
-def calculate_results():
+def calculate_results(selected_lines: list = None):
+    selected_lines = st.session_state.lines if selected_lines is None else selected_lines
     results = {}
     for option in st.session_state.option_names:
-        trucks = {line["name"]: line["options"].get(option, 0) for line in st.session_state.lines}
-        results[option] = calculate_option(st.session_state.lines, trucks, st.session_state.settings)
+        trucks = {line["name"]: line["options"].get(option, 0) for line in selected_lines}
+        results[option] = calculate_option(selected_lines, trucks, st.session_state.settings)
     return results
 
 
@@ -63,11 +64,19 @@ recommended = results["Recommended"]
 overview, products, doh_tab, settings_tab = st.tabs(["Overview", "Product lines", "Days of stock", "Settings"])
 
 with overview:
+    line_names = ["All product lines"] + [line["name"] for line in st.session_state.lines]
+    selected_line = st.selectbox("Product line", line_names, key="product_line_selector")
+    selected_lines = st.session_state.lines if selected_line == "All product lines" else [
+        line for line in st.session_state.lines if line["name"] == selected_line
+    ]
+    results = calculate_results(selected_lines)
+    recommended = results["Recommended"]
+
     c1, c2, c3 = st.columns(3)
     with c1:
         st.markdown('<div class="card"><div class="metric-label">Recommended spend</div>'
                     f'<div class="metric-value">{money(recommended["spend"])}</div>'
-                    f'<div class="metric-sub">{trucks_total("Recommended")} trucks</div></div>', unsafe_allow_html=True)
+                    f'<div class="metric-sub">{trucks_total("Recommended", selected_lines)} trucks</div></div>', unsafe_allow_html=True)
     with c2:
         st.markdown('<div class="card"><div class="metric-label">Net benefit</div>'
                     f'<div class="metric-value green">+{money(recommended["net_benefit"])}</div>'
@@ -87,7 +96,7 @@ with overview:
         })
 
     comparison = pd.DataFrame([
-        {"Measure": "Total trucks", **{option: trucks_total(option) for option in st.session_state.option_names}},
+        {"Measure": "Total trucks", **{option: trucks_total(option, selected_lines) for option in st.session_state.option_names}},
         {"Measure": "Spend", **{option: money(results[option]["spend"]) for option in st.session_state.option_names}},
         {"Measure": "Carrying cost", **{option: money(results[option]["carrying_cost"]) for option in st.session_state.option_names}},
         {"Measure": "Stock after 365 days", **{option: money(results[option]["still_on_hand"]) for option in st.session_state.option_names}},
