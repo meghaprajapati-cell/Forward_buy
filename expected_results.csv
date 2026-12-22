@@ -1,0 +1,17 @@
+measure,Full request,Option 2,Recommended
+Total trucks,39,25,32
+Spend,2016000,1197000,1544000
+Carrying cost,139908,48694,78583
+Still on hand after 365 days,230795,0,0
+Savings (rate x spend),270144,160398,206896
+Net benefit,130236,111704,128313
+Approval tier,COO,CSCO / CPO,CSCO / CPO
+
+Line (recommended option),DOH today TTM,DOH today 120 days,DOH today F12M,DOH after TTM,DOH after 120 days,DOH after F12M,Months to sell
+South Membrane,145,99,94,437,299,282,7.9
+South Insulation,252,160,106,642,408,270,11.4
+South Accessories,413,320,268,528,410,342,11.6
+South Specialty membrane,302,2102,n/a,302,2102,n/a,-
+North Membrane,228,180,141,351,278,218,7.2
+North Insulation,39,22,29,74,42,55,0.6
+North Accessories,265,167,157,294,185,174,4.1
