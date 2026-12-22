@@ -174,30 +174,35 @@ with products:
     st.markdown('</div>', unsafe_allow_html=True)
 
     with st.expander("Edit line inputs"):
-        line["cost_per_truck"] = st.number_input("Cost per truck", 0, None, int(line["cost_per_truck"]), 1000, key="line_cost")
-        line["on_hand"] = st.number_input("Stock on hand", 0, None, int(line["on_hand"]), 1000, key="line_on_hand")
-        line["ttm"] = st.number_input("TTM annual sales", 0, None, int(line["ttm"]), 1000, key="line_ttm")
-        line["annual_120"] = st.number_input("120-day annual sales", 0, None, int(line["annual_120"]), 1000, key="line_120")
-        line["f12m"] = st.number_input("F12M annual sales", 0, None, int(line["f12m"]), 1000, key="line_f12m")
+        line_key = line["name"].replace(" ", "_")
+        line["cost_per_truck"] = st.number_input("Cost per truck", 0, None, int(line["cost_per_truck"]), 1000, key=f"line_cost_{line_key}")
+        line["on_hand"] = st.number_input("Stock on hand", 0, None, int(line["on_hand"]), 1000, key=f"line_on_hand_{line_key}")
+        line["ttm"] = st.number_input("TTM annual sales", 0, None, int(line["ttm"]), 1000, key=f"line_ttm_{line_key}")
+        line["annual_120"] = st.number_input("120-day annual sales", 0, None, int(line["annual_120"]), 1000, key=f"line_120_{line_key}")
+        line["f12m"] = st.number_input("F12M annual sales", 0, None, int(line["f12m"]), 1000, key=f"line_f12m_{line_key}")
         for option in st.session_state.option_names:
             line["options"][option] = st.number_input(
                 f"{option} trucks", 0, 1000,
                 int(line["options"].get(option, 0)), 1,
-                key=f"line_trucks_{option}",
+                key=f"line_trucks_{line_key}_{option}",
             )
+
+    st.markdown('<div class="section-title">Selected line — purchase options</div>', unsafe_allow_html=True)
 
     results = calculate_results()
     detail_rows = []
-    for line in visible_lines:
-        for option in st.session_state.option_names:
-            trucks = int(line["options"].get(option, 0))
-            detail = calculate_option([line], {line["name"]: trucks}, st.session_state.settings)
-            detail_rows.append({
-                "Line": line["name"], "Option": option, "Trucks": trucks,
-                "Spend": detail["spend"], "Carrying cost": detail["carrying_cost"],
-                "Savings": detail["savings"], "Net benefit": detail["net_benefit"],
-                "Stock after 365 days": detail["still_on_hand"],
-            })
+    for option in st.session_state.option_names:
+        trucks = int(line["options"].get(option, 0))
+        detail_result = calculate_option([line], {line["name"]: trucks}, st.session_state.settings)
+        detail_rows.append({
+            "Option": option,
+            "Trucks": trucks,
+            "Spend": detail_result["spend"],
+            "Carrying cost": detail_result["carrying_cost"],
+            "Savings": detail_result["savings"],
+            "Net benefit": detail_result["net_benefit"],
+            "Stock after 365 days": detail_result["still_on_hand"],
+        })
     detail_df = pd.DataFrame(detail_rows)
     money_columns = [c for c in detail_df.columns if c not in ("Line", "Option", "Trucks")]
     st.dataframe(detail_df.style.format({c: "${:,.0f}" for c in money_columns}), use_container_width=True, hide_index=True)
