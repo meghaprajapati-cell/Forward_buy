@@ -120,8 +120,14 @@ with products:
     st.markdown('<div class="section-title">Product line planning</div>', unsafe_allow_html=True)
     st.caption("Edit the yellow-style inputs below. All financial outputs recalculate automatically.")
 
+    line_names = ["All product lines"] + [line["name"] for line in st.session_state.lines]
+    selected_line = st.selectbox("Choose product line", line_names, key="product_line_selector")
+    visible_lines = st.session_state.lines if selected_line == "All product lines" else [
+        line for line in st.session_state.lines if line["name"] == selected_line
+    ]
+
     product_rows = []
-    for line in st.session_state.lines:
+    for line in visible_lines:
         row = {
             "Line": line["name"],
             "Cost / truck": line["cost_per_truck"],
@@ -158,7 +164,7 @@ with products:
 
     results = calculate_results()
     detail_rows = []
-    for line in st.session_state.lines:
+    for line in visible_lines:
         for option in st.session_state.option_names:
             trucks = int(line["options"].get(option, 0))
             detail = calculate_option([line], {line["name"]: trucks}, st.session_state.settings)
@@ -183,8 +189,15 @@ with products:
 
 with doh_tab:
     st.markdown('<div class="section-title">Days of stock by product line</div>', unsafe_allow_html=True)
+
+    line_names = ["All product lines"] + [line["name"] for line in st.session_state.lines]
+    selected_doh_line = st.selectbox("Choose product line", line_names, key="doh_product_line_selector")
+    visible_doh_lines = st.session_state.lines if selected_doh_line == "All product lines" else [
+        line for line in st.session_state.lines if line["name"] == selected_doh_line
+    ]
+
     doh_rows = []
-    for line in st.session_state.lines:
+    for line in visible_doh_lines:
         recommended_trucks = int(line["options"].get("Recommended", 0))
         detail = line_detail(line, recommended_trucks, st.session_state.settings)
 
