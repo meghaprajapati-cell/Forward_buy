@@ -1,4 +1,6 @@
 import copy
+import io
+
 import pandas as pd
 import streamlit as st
 
@@ -6,7 +8,7 @@ from calculations import calculate_option, line_detail
 from data_defaults import LINES, SETTINGS
 
 
-st.set_page_config(page_title="Forward Buy Workbench", layout="wide")
+st.set_page_config(page_title="Inventory Purchase Optimizer", layout="wide")
 
 if "settings" not in st.session_state:
     st.session_state.settings = copy.deepcopy(SETTINGS)
@@ -15,86 +17,221 @@ if "lines" not in st.session_state:
 if "option_names" not in st.session_state:
     st.session_state.option_names = ["Full request", "Option 2", "Recommended"]
 
-st.sidebar.title("Forward Buy Workbench")
-screen = st.sidebar.radio("Screen", ["Settings", "Lines and options", "Compare options", "Line detail"])
+st.markdown("""
+<style>
+.block-container { max-width: 1180px; padding-top: 2rem; padding-bottom: 3rem; }
+header[data-testid="stHeader"] { background: rgba(255,255,255,0); }
+[data-testid="stAppViewContainer"] { background: #f7f9fc; }
+.app-title { font-size: 2.25rem; font-weight: 800; color: #17233c; margin-bottom: 0.15rem; }
+.app-subtitle { color: #61748f; font-size: 1.05rem; margin-bottom: 1.25rem; }
+.card { background: white; border: 1px solid #dde5ef; border-radius: 14px; padding: 1.1rem 1.25rem; box-shadow: 0 2px 8px rgba(31,48,73,.04); }
+.metric-label { color: #61748f; font-size: 1rem; margin-bottom: .35rem; }
+.metric-value { color: #17233c; font-size: 1.75rem; font-weight: 800; }
+.metric-sub { color: #7a8ba3; margin-top: .2rem; }
+.green { color: #198754; } .red { color: #c96a31; }
+.section-title { color: #17233c; font-size: 1.35rem; font-weight: 760; margin: 1.35rem 0 .75rem; }
+.insight { border-left: 5px solid #2f66ed; background: #eef4ff; border-radius: 12px; padding: 1rem 1.15rem; }
+.insight-good { border-left-color: #198754; background: #edf8f1; }
+.small-note { color: #7a8ba3; font-size: .9rem; }
+[data-testid="stMetric"] { background: white; border: 1px solid #dde5ef; border-radius: 14px; padding: 1rem; }
+</style>
+""", unsafe_allow_html=True)
 
-if screen == "Settings":
-    st.header("Settings")
-    s = st.session_state.settings
-    s["cost_of_capital"] = st.number_input("Cost of capital", 0.0, 1.0, float(s["cost_of_capital"]), 0.001, format="%.3f")
-    s["savings_rate"] = st.number_input("Savings rate", 0.0, 1.0, float(s["savings_rate"]), 0.001, format="%.3f")
-    s["floor_days"] = st.number_input("Floor stock kept (days)", 0.0, 3650.0, float(s["floor_days"]), 1.0)
-    s["write_off_days"] = st.number_input("Write-off line (days)", 1.0, 3650.0, float(s["write_off_days"]), 1.0)
-    st.subheader("Approval tiers")
-    s["vp_limit"] = st.number_input("CSCS / CPO minimum spend", 0.0, None, float(s["vp_limit"]), 10000.0)
-    s["coo_limit"] = st.number_input("COO minimum spend", 0.0, None, float(s["coo_limit"]), 10000.0)
-    s["item_level_zero_truck_limit"] = st.number_input("Item-level picking: zero write-off at this many trucks or fewer", 0, 100, int(s["item_level_zero_truck_limit"]), 1)
+st.markdown('<div class="app-title">Inventory Purchase Optimizer</div>', unsafe_allow_html=True)
+st.markdown('<div class="app-subtitle">Scenario comparison and inventory coverage • Supply planning business case</div>', unsafe_allow_html=True)
 
-elif screen == "Lines and options":
-    st.header("Lines and options")
-    new_option = st.text_input("Add an option name")
+
+def money(value: float) -> str:
+    return f"${value:,.0f}"
+
+
+def trucks_total(option: str) -> int:
+    return sum(int(line["options"].get(option, 0)) for line in st.session_state.lines)
+
+
+def calculate_results():
+    results = {}
+    for option in st.session_state.option_names:
+        trucks = {line["name"]: line["options"].get(option, 0) for line in st.session_state.lines}
+        results[option] = calculate_option(st.session_state.lines, trucks, st.session_state.settings)
+    return results
+
+
+results = calculate_results()
+recommended = results["Recommended"]
+
+overview, products, doh_tab, settings_tab = st.tabs(["Overview", "Product lines", "Days of stock", "Settings"])
+
+with overview:
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        st.markdown('<div class="card"><div class="metric-label">Recommended spend</div>'
+                    f'<div class="metric-value">{money(recommended["spend"])}</div>'
+                    f'<div class="metric-sub">{trucks_total("Recommended")} trucks</div></div>', unsafe_allow_html=True)
+    with c2:
+        st.markdown('<div class="card"><div class="metric-label">Net benefit</div>'
+                    f'<div class="metric-value green">+{money(recommended["net_benefit"])}</div>'
+                    '<div class="metric-sub">Savings less carrying cost</div></div>', unsafe_allow_html=True)
+    with c3:
+        st.markdown('<div class="card"><div class="metric-label">Required approval</div>'
+                    f'<div class="metric-value">{recommended["approver"]}</div>'
+                    '<div class="metric-sub">Recommended option</div></div>', unsafe_allow_html=True)
+
+    st.markdown('<div class="section-title">Purchase option comparison</div>', unsafe_allow_html=True)
+    rows = []
+    for option in st.session_state.option_names:
+        r = results[option]
+        rows.append({
+            "Measure": "",
+            option: "",
+        })
+
+    comparison = pd.DataFrame([
+        {"Measure": "Total trucks", **{option: trucks_total(option) for option in st.session_state.option_names}},
+        {"Measure": "Spend", **{option: money(results[option]["spend"]) for option in st.session_state.option_names}},
+        {"Measure": "Carrying cost", **{option: money(results[option]["carrying_cost"]) for option in st.session_state.option_names}},
+        {"Measure": "Stock after 365 days", **{option: money(results[option]["still_on_hand"]) for option in st.session_state.option_names}},
+        {"Measure": "Savings", **{option: money(results[option]["savings"]) for option in st.session_state.option_names}},
+        {"Measure": "Net benefit", **{option: money(results[option]["net_benefit"]) for option in st.session_state.option_names}},
+        {"Measure": "Approval", **{option: results[option]["approver"] for option in st.session_state.option_names}},
+    ])
+    st.dataframe(comparison, use_container_width=True, hide_index=True)
+
+    st.markdown('<div class="section-title">Financial comparison</div>', unsafe_allow_html=True)
+    benefit_values = [results[option]["net_benefit"] for option in st.session_state.option_names]
+    max_benefit = max(benefit_values)
+    chart_rows = []
+    for option in st.session_state.option_names:
+        benefit = results[option]["net_benefit"]
+        width = max(2, 100 * benefit / max_benefit if max_benefit else 0)
+        chart_rows.append(f'<div style="display:grid;grid-template-columns:180px 1fr 130px;align-items:center;margin:.7rem 0;"><div>{option}</div><div style="background:#edf1f7;height:13px;border-radius:8px;"><div style="width:{width:.1f}%;height:13px;background:#2f66ed;border-radius:8px;"></div></div><div style="text-align:right;font-weight:700;">{money(benefit)}</div></div>')
+    st.markdown('<div class="card">' + "".join(chart_rows) + '</div>', unsafe_allow_html=True)
+
+    full = results["Full request"]
+    benefit_gap = full["net_benefit"] - recommended["net_benefit"]
+    spend_gap = full["spend"] - recommended["spend"]
+    exposure = recommended["still_on_hand"]
+    exposure_text = "No year-end exposure" if exposure == 0 else f"{money(exposure)} of year-end exposure"
+    st.markdown('<div class="section-title">Planning insight</div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="insight"><strong>Full request delivers {money(benefit_gap)} more net benefit</strong>, but requires {money(spend_gap)} more spend and leaves {money(full["still_on_hand"])} of new stock on hand after one year.<br><br>'
+                f'<span style="display:inline-block;background:#e4f3e8;color:#176b38;padding:.45rem .7rem;border-radius:8px;font-weight:750;">Recommended: {exposure_text}</span></div>', unsafe_allow_html=True)
+
+with products:
+    st.markdown('<div class="section-title">Product line planning</div>', unsafe_allow_html=True)
+    st.caption("Edit the yellow-style inputs below. All financial outputs recalculate automatically.")
+
+    product_rows = []
+    for line in st.session_state.lines:
+        row = {
+            "Line": line["name"],
+            "Cost / truck": line["cost_per_truck"],
+            "On hand": line["on_hand"],
+            "TTM annual": line["ttm"],
+            "120-day annual": line["annual_120"],
+            "F12M annual": line["f12m"],
+        }
+        for option in st.session_state.option_names:
+            row[option] = int(line["options"].get(option, 0))
+        product_rows.append(row)
+
+    editable = st.data_editor(
+        pd.DataFrame(product_rows),
+        use_container_width=True,
+        hide_index=True,
+        column_config={
+            "Line": st.column_config.TextColumn(disabled=True),
+            **{name: st.column_config.NumberColumn(format="$%,d") for name in ["Cost / truck", "On hand", "TTM annual", "120-day annual", "F12M annual"]},
+            **{name: st.column_config.NumberColumn(min_value=0, max_value=1000, step=1) for name in st.session_state.option_names},
+        },
+        key="product_editor",
+    )
+
+    for row in editable.to_dict("records"):
+        line = next(item for item in st.session_state.lines if item["name"] == row["Line"])
+        line["cost_per_truck"] = int(row["Cost / truck"])
+        line["on_hand"] = int(row["On hand"])
+        line["ttm"] = int(row["TTM annual"])
+        line["annual_120"] = int(row["120-day annual"])
+        line["f12m"] = int(row["F12M annual"])
+        for option in st.session_state.option_names:
+            line["options"][option] = int(row[option])
+
+    results = calculate_results()
+    detail_rows = []
+    for line in st.session_state.lines:
+        for option in st.session_state.option_names:
+            trucks = int(line["options"].get(option, 0))
+            detail = calculate_option([line], {line["name"]: trucks}, st.session_state.settings)
+            detail_rows.append({
+                "Line": line["name"], "Option": option, "Trucks": trucks,
+                "Spend": detail["spend"], "Carrying cost": detail["carrying_cost"],
+                "Savings": detail["savings"], "Net benefit": detail["net_benefit"],
+                "Stock after 365 days": detail["still_on_hand"],
+            })
+    detail_df = pd.DataFrame(detail_rows)
+    money_columns = [c for c in detail_df.columns if c not in ("Line", "Option", "Trucks")]
+    st.dataframe(detail_df.style.format({c: "${:,.0f}" for c in money_columns}), use_container_width=True, hide_index=True)
+
+    new_option = st.text_input("Add another purchase option")
     if st.button("Add option") and new_option.strip():
         name = new_option.strip()
         if name not in st.session_state.option_names:
             st.session_state.option_names.append(name)
             for line in st.session_state.lines:
                 line["options"][name] = 0
+            st.rerun()
 
-    rows = []
+with doh_tab:
+    st.markdown('<div class="section-title">Days of stock by product line</div>', unsafe_allow_html=True)
+    doh_rows = []
     for line in st.session_state.lines:
-        with st.expander(line["name"], expanded=False):
-            line["cost_per_truck"] = st.number_input("Cost per truck", 0, None, int(line["cost_per_truck"]), 1000, key=line["name"]+"cost")
-            line["on_hand"] = st.number_input("Stock on hand", 0, None, int(line["on_hand"]), 1000, key=line["name"]+"stock")
-            line["annual_120"] = st.number_input("Annual last-120-day rate", 0, None, int(line["annual_120"]), 1000, key=line["name"]+"120")
-            line["ttm"] = st.number_input("Last 12 months annual sales", 0, None, int(line["ttm"]), 1000, key=line["name"]+"ttm")
-            line["f12m"] = st.number_input("12-month forecast", 0, None, int(line["f12m"]), 1000, key=line["name"]+"f12")
-            for option in st.session_state.option_names:
-                line["options"][option] = st.number_input(option + " trucks", 0, 1000, int(line["options"].get(option, 0)), 1, key=line["name"]+option)
+        recommended_trucks = int(line["options"].get("Recommended", 0))
+        detail = line_detail(line, recommended_trucks, st.session_state.settings)
 
-        rows.append({"Line": line["name"], "Cost/truck": line["cost_per_truck"], "On hand": line["on_hand"],
-                     "TTM": line["ttm"], "120-day annual": line["annual_120"], "F12M": line["f12m"]})
-    st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+        def fmt(value):
+            return "n/a" if value is None else f"{value:.0f}"
 
-elif screen == "Compare options":
-    st.header("Compare options")
-    results = []
-    for option in st.session_state.option_names:
-        trucks = {line["name"]: line["options"].get(option, 0) for line in st.session_state.lines}
-        result = calculate_option(st.session_state.lines, trucks, st.session_state.settings)
-        results.append({
-            "Option": option,
-            "Spend": result["spend"],
-            "Carrying cost": result["carrying_cost"],
-            "Still on hand after 365 days": result["still_on_hand"],
-            "Savings": result["savings"],
-            "Net benefit": result["net_benefit"],
-            "Approver": result["approver"],
+        doh_rows.append({
+            "Product line": line["name"],
+            "Today — TTM": fmt(detail["before"]["ttm"]),
+            "Today — 120d": fmt(detail["before"]["120"]),
+            "Today — F12M": fmt(detail["before"]["f12m"]),
+            "After — TTM": fmt(detail["after"]["ttm"]),
+            "After — 120d": fmt(detail["after"]["120"]),
+            "After — F12M": fmt(detail["after"]["f12m"]),
+            "Months to sell": detail["months"] if isinstance(detail["months"], str) else f"{detail['months']:.1f}",
         })
-    df = pd.DataFrame(results)
-    if not df.empty:
-        money = [c for c in df.columns if c not in ("Option", "Approver")]
-        st.dataframe(df.style.format({c: "${:,.0f}" for c in money}), use_container_width=True, hide_index=True)
+    st.dataframe(pd.DataFrame(doh_rows), use_container_width=True, hide_index=True)
 
-elif screen == "Line detail":
-    st.header("Line detail")
-    names = [line["name"] for line in st.session_state.lines]
-    selected = st.selectbox("Product line", names)
-    line = next(item for item in st.session_state.lines if item["name"] == selected)
-    recommended = line["options"].get("Recommended", 0)
-    detail = line_detail(line, recommended, st.session_state.settings)
+    green, amber, red = st.columns(3)
+    green.metric("Healthy", "< 365 days", "Review standard")
+    amber.metric("Excess", "365–730 days", "Approval review")
+    red.metric("Significant exposure", "> 730 days", "Planning escalation")
 
-    def display(value):
-        if value is None:
-            return "n/a"
-        return f"{value:.0f}"
+with settings_tab:
+    st.markdown('<div class="section-title">Model settings</div>', unsafe_allow_html=True)
+    s = st.session_state.settings
+    c1, c2 = st.columns(2)
+    with c1:
+        s["cost_of_capital"] = st.number_input("Cost of capital", 0.0, 1.0, float(s["cost_of_capital"]), 0.001, format="%.3f")
+        s["savings_rate"] = st.number_input("Savings rate", 0.0, 1.0, float(s["savings_rate"]), 0.001, format="%.3f")
+        s["floor_days"] = st.number_input("Floor stock kept (days)", 0.0, 3650.0, float(s["floor_days"]), 1.0)
+        s["write_off_days"] = st.number_input("Write-off line (days)", 1.0, 3650.0, float(s["write_off_days"]), 1.0)
+    with c2:
+        s["vp_limit"] = st.number_input("CSCO / CPO minimum spend", 0.0, None, float(s["vp_limit"]), 10000.0)
+        s["coo_limit"] = st.number_input("COO minimum spend", 0.0, None, float(s["coo_limit"]), 10000.0)
+        s["item_level_zero_truck_limit"] = st.number_input("Item-level picking: zero write-off at this many trucks or fewer", 0, 100, int(s["item_level_zero_truck_limit"]), 1)
 
-    display_row = {
-        "Basis": ["TTM", "120 days", "F12M"],
-        "DOH before": [display(detail["before"]["ttm"]), display(detail["before"]["120"]), display(detail["before"]["f12m"])],
-        "DOH after": [display(detail["after"]["ttm"]), display(detail["after"]["120"]), display(detail["after"]["f12m"])],
-    }
-    st.dataframe(pd.DataFrame(display_row), use_container_width=True, hide_index=True)
-    if isinstance(detail["months"], (int, float)):
-        st.metric("Months until new stock sells", f"{detail['months']:.1f}")
-    else:
-        st.metric("Months until new stock sells", str(detail["months"]))
+    st.markdown('<div class="section-title">Approval tiers</div>', unsafe_allow_html=True)
+    st.markdown("""
+| Spend threshold | Approver |
+|---|---|
+| Below CSCO / CPO minimum | VP |
+| From CSCO / CPO minimum to COO minimum | CSCO / CPO |
+| Above COO minimum | COO |
+""")
+
+    st.markdown('<div class="section-title">Export business case</div>', unsafe_allow_html=True)
+    summary = comparison.copy()
+    st.download_button("Download comparison CSV", summary.to_csv(index=False).encode("utf-8"),
+                       file_name="forward_buy_comparison.csv", mime="text/csv")
